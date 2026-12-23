@@ -159,7 +159,7 @@ function EmptyState({ file, onFileSelect, onSubmit }) {
 
   return (
     <div className="centered">
-      <h1 className="title">Agentic AI Powered Data Science</h1>
+      <h1 className="title">Data Science with AI Agents</h1>
       <p className="subtitle">
         Upload a dataset to generate an AI-powered analysis
       </p>
