@@ -224,7 +224,7 @@ eda_planning_task:
         {
           "x": "column_name",
           "y": "column_name",
-          "plot": "scatter"
+          "plot": "scatter|binned_mean"
         }
       ]
     }
@@ -233,9 +233,11 @@ eda_planning_task:
     Plot selection rules (STRICT):
     - Use "histogram" for continuous numeric columns
     - Use "bar" for categorical columns with 20 or fewer unique values
-    - Use "scatter" ONLY when BOTH columns are numeric AND each has fewer than 200
-      unique values. If either column has 200 or more unique values, do NOT include
-      a scatter plot for that pair — skip it entirely.
+    - For two columns, both must be numeric. Use the plot type that the profiling
+      report gives under "Plot type for two numeric columns"
+    - "binned_mean" shows the average of y across ranges of x. It is optional:
+      include it only if that average is worth showing
+    - "bivariate" may be an empty list
     - Never include a plot that would just show a filled blob or meaningless noise
     - Only include columns that exist in the dataset
     - Keep the plan concise and focused — do not include redundant visualizations
@@ -270,7 +272,7 @@ eda_execution_task:
     - Generate only the requested plots
     - Pass output_dir as {plots_dir} to the tool
     - Forget about multivariate plots. Just stick to univariate and bivariate plots.
-    - Forget about boxplots. Just stick to histograms, bar plots, and scatter plots.
+    - Forget about boxplots. Just stick to histograms, bar plots, scatter plots, and binned_mean plots.
 
     You MUST NOT:
     - Modify the EDA plan

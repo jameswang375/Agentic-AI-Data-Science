@@ -81,8 +81,6 @@ class DataScienceCrew():
             memory=False
         )
     
-
-
     # To learn more about structured task outputs,
     # task dependencies, and task callbacks, check out the documentation:
     # https://docs.crewai.com/concepts/tasks#overview-of-a-task
@@ -166,9 +164,6 @@ class DataScienceCrew():
             context=[self.insight_generation_task(), self.report_critique_task()],
             callback=_make_callback(8),
         )
-
-
-
 
     @crew
     def crew(self) -> Crew:

@@ -11,6 +11,11 @@ import matplotlib.pyplot as plt
 import re
 from pathlib import Path
 
+# Below this many rows use scatter; at or above it use binned_mean.
+SCATTER_MAX_ROWS = 2000
+MIN_ABS_CORRELATION = 0.1
+
+
 class DatasetProfilingInput(BaseModel):
     dataset_path: str = Field(
         ..., description="Path to the CSV dataset to profile"
@@ -33,6 +38,8 @@ class DatasetProfilingTool(BaseTool):
         lines.append(f"Rows: {df.shape[0]}")
         lines.append(f"Columns: {df.shape[1]}")
         lines.append(f"Duplicate rows: {df.duplicated().sum()}")
+        two_column_plot = "scatter" if len(df) < SCATTER_MAX_ROWS else "binned_mean"
+        lines.append(f"Plot type for two numeric columns: {two_column_plot}")
         lines.append("")
 
         lines.append("COLUMN PROFILES")
@@ -49,15 +56,6 @@ class DatasetProfilingTool(BaseTool):
             if pd.api.types.is_numeric_dtype(df[col]):
                 lines.append("Numeric summary:")
                 lines.append(df[col].describe().to_string())
-                n_unique = df[col].nunique()
-                scatter_suitable = 20 <= n_unique < 200
-                if scatter_suitable:
-                    reason = f"{n_unique} unique values — continuous enough for scatter"
-                elif n_unique < 20:
-                    reason = f"only {n_unique} unique values — too discrete for scatter, use bar instead"
-                else:
-                    reason = f"{n_unique} unique values — too many for scatter"
-                lines.append(f"Scatter plot suitability: {'SUITABLE' if scatter_suitable else 'NOT SUITABLE'} ({reason})")
             else:
                 lines.append("Top categories:")
                 lines.append(
@@ -357,7 +355,6 @@ class EDAExecutionTool(BaseTool):
         # ----------------------------
         plt.style.use("seaborn-v0_8-whitegrid")
         PRIMARY_COLOR = "#4C72B0"
-        SECONDARY_COLOR = "#55A868"
 
         # ----------------------------
         # UNIVARIATE PLOTS
@@ -439,58 +436,89 @@ class EDAExecutionTool(BaseTool):
             plt.figure(figsize=(7, 4.5))
 
             try:
-                if plot_type == "scatter":
-                    if not pd.api.types.is_numeric_dtype(df[x]) or not pd.api.types.is_numeric_dtype(df[y]):
-                        warnings.append(
-                            f"Scatter plot for '{x}' vs '{y}' skipped — both columns must be numeric."
-                        )
-                        plt.close()
-                        continue
-                    x_unique = df[x].nunique()
-                    y_unique = df[y].nunique()
-                    n_rows = len(df)
-                    x_ratio = x_unique / n_rows
-                    y_ratio = y_unique / n_rows
-                    if not (20 <= x_unique < 200 and 20 <= y_unique < 200):
-                        warnings.append(
-                            f"Scatter plot for '{x}' vs '{y}' skipped — "
-                            f"unique values out of range (x={x_unique}, y={y_unique}). "
-                            f"Both must be between 20 and 199."
-                        )
-                        plt.close()
-                        continue
-                    if x_ratio < 0.05 or y_ratio < 0.05:
-                        warnings.append(
-                            f"Scatter plot for '{x}' vs '{y}' skipped — "
-                            f"too repetitive (x={x_ratio:.1%} unique, y={y_ratio:.1%} unique). "
-                            f"Both must have at least 5% unique values."
-                        )
-                        plt.close()
-                        continue
-                    plt.scatter(
-                        df[x],
-                        df[y],
-                        alpha=0.6,
-                        color=PRIMARY_COLOR,
-                        edgecolors="none",
-                    )
-                    plt.xlabel(x)
-                    plt.ylabel(y)
-
-
-                else:
+                if plot_type not in ("scatter", "binned_mean"):
                     warnings.append(
                         f"Unknown plot type '{plot_type}' for '{x}' vs '{y}'."
                     )
                     plt.close()
                     continue
 
+                if not pd.api.types.is_numeric_dtype(df[x]) or not pd.api.types.is_numeric_dtype(df[y]):
+                    warnings.append(
+                        f"Plot for '{x}' vs '{y}' skipped — both columns must be numeric."
+                    )
+                    plt.close()
+                    continue
+
+                pairs = df[[x, y]].dropna()
+                correlation = pairs[x].corr(pairs[y])
+                if pd.isna(correlation) or abs(correlation) < MIN_ABS_CORRELATION:
+                    warnings.append(
+                        f"Plot for '{x}' vs '{y}' skipped — almost no relationship "
+                        f"(correlation {correlation:.2f})."
+                    )
+                    plt.close()
+                    continue
+
+                if plot_type == "scatter":
+                    if len(pairs) >= SCATTER_MAX_ROWS:
+                        warnings.append(
+                            f"Scatter plot for '{x}' vs '{y}' skipped — too many rows "
+                            f"({len(pairs)}). Use binned_mean instead."
+                        )
+                        plt.close()
+                        continue
+                    if pairs[x].nunique() < 20 or pairs[y].nunique() < 20:
+                        warnings.append(
+                            f"Scatter plot for '{x}' vs '{y}' skipped — each column "
+                            f"needs at least 20 unique values."
+                        )
+                        plt.close()
+                        continue
+                    plt.scatter(
+                        pairs[x],
+                        pairs[y],
+                        alpha=0.6,
+                        color=PRIMARY_COLOR,
+                        edgecolors="none",
+                    )
+                    plt.ylabel(y)
+                    title = f"Scatter of {y} by {x}"
+
+                else:
+                    groups = pairs[x]
+                    if groups.nunique() > 20:
+                        groups = pd.cut(groups, bins=15)
+                    stats = pairs.groupby(groups, observed=True).agg(
+                        x_mean=(x, "mean"),
+                        y_mean=(y, "mean"),
+                        rows=(y, "size"),
+                    )
+                    # Averages of very few rows are mostly noise.
+                    stats = stats[stats["rows"] >= 10]
+                    if len(stats) < 3:
+                        warnings.append(
+                            f"Average plot for '{x}' vs '{y}' skipped — not enough data per group."
+                        )
+                        plt.close()
+                        continue
+                    plt.plot(stats["x_mean"], stats["y_mean"], marker="o", color=PRIMARY_COLOR)
+                    # Scale to the spread of the data so small differences are not exaggerated.
+                    plt.ylim(
+                        min(pairs[y].quantile(0.05), stats["y_mean"].min()),
+                        max(pairs[y].quantile(0.95), stats["y_mean"].max()),
+                    )
+                    plt.ylabel(f"Average {y}")
+                    title = f"Average {y} by {x}"
+
+                plt.xlabel(x)
+
                 safe_x = safe_filename(x)
                 safe_y = safe_filename(y)
                 filename = f"{safe_x}_{safe_y}_{plot_type}.png"
                 filepath = output_dir / filename
 
-                plt.title(f"{plot_type.title()} of {y} by {x}", fontsize=12)
+                plt.title(title, fontsize=12)
                 plt.tight_layout()
                 plt.savefig(filepath, dpi=120)
                 plt.close()
